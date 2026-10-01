@@ -656,9 +656,9 @@ class TimekeepingController extends Controller
     public function getAllDTR(Request $request)
     {
         $request->merge([
-            'empNo'     => $request->input('empNo', $request->input('EMP_NO')),
-            'startDate' => $request->input('startDate', $request->input('START_DATE')),
-            'endDate'   => $request->input('endDate', $request->input('END_DATE')),
+            'empNo'     => $request->input('empNo', $request->input('EMP_NO', $request->input('empno', $request->input('EMPNO')))),
+            'startDate' => $request->input('startDate', $request->input('START_DATE', $request->input('startdate'))),
+            'endDate'   => $request->input('endDate', $request->input('END_DATE', $request->input('enddate'))),
         ]);
 
         $request->validate([
@@ -673,9 +673,9 @@ class TimekeepingController extends Controller
     public function getAllDTRHR(Request $request)
     {
         $request->merge([
-            'empNo'     => $request->input('empNo', $request->input('EMP_NO')),
-            'startDate' => $request->input('startDate', $request->input('START_DATE')),
-            'endDate'   => $request->input('endDate', $request->input('END_DATE')),
+            'empNo'     => $request->input('empNo', $request->input('EMP_NO', $request->input('empno', $request->input('EMPNO')))),
+            'startDate' => $request->input('startDate', $request->input('START_DATE', $request->input('startdate'))),
+            'endDate'   => $request->input('endDate', $request->input('END_DATE', $request->input('enddate'))),
         ]);
 
         $request->validate([
