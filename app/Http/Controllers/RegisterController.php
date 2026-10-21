@@ -258,17 +258,34 @@ public function loginEmp(Request $request)
 
     $empno = trim($validated['empno']);
 
-    /*
-     * The User model is explicitly mapped to paymast.
-     * Do not alias EMPNO because Sanctum needs the real primary-key attribute.
-     */
     $user = User::query()
         ->select([
             'EMPNO',
             'ASKAPP_PW',
             'EMP_NAME',
             'COMP_NAME',
+
             'HR_FLAG',
+            'APPROVER',
+
+            'PORTAL_DTRCONFIRM',
+            'PORTAL_DTR',
+            'PORTAL_TK',
+            'PORTAL_LV',
+            'PORTAL_OB',
+            'PORTAL_OT',
+            'PORTAL_OFFSET',
+
+            'GEOFENCE',
+
+            'MGR_FLAG',
+            'EMP_MANAGER',
+            'SUP_FLAG',
+            'EMP_SUPERVISOR',
+
+            'APP_1',
+            'APP_2',
+            'APP_3',
         ])
         ->where('EMPNO', $empno)
         ->first();
@@ -313,8 +330,33 @@ public function loginEmp(Request $request)
         'comp_name' => trim((string) $user->COMP_NAME),
         'compName' => trim((string) $user->COMP_NAME),
 
+        // HR / approval
         'hr_flag' => trim((string) ($user->HR_FLAG ?? 'N')),
         'hrFlag' => trim((string) ($user->HR_FLAG ?? 'N')),
+
+        'approver' => trim((string) ($user->APPROVER ?? '0')),
+
+        // Portal access
+        'portalDTRConfirm' => trim((string) ($user->PORTAL_DTRCONFIRM ?? 'N')),
+        'portalDTR' => trim((string) ($user->PORTAL_DTR ?? 'N')),
+        'portalTK' => trim((string) ($user->PORTAL_TK ?? 'N')),
+        'portalLV' => trim((string) ($user->PORTAL_LV ?? 'N')),
+        'portalOB' => trim((string) ($user->PORTAL_OB ?? 'N')),
+        'portalOT' => trim((string) ($user->PORTAL_OT ?? 'N')),
+        'portalOffSet' => trim((string) ($user->PORTAL_OFFSET ?? 'N')),
+
+        // Other access / roles
+        'geofence' => trim((string) ($user->GEOFENCE ?? 'N')),
+
+        'mgrFlag' => trim((string) ($user->MGR_FLAG ?? 'N')),
+        'manager' => trim((string) ($user->EMP_MANAGER ?? '')),
+
+        'supFlag' => trim((string) ($user->SUP_FLAG ?? 'N')),
+        'supervisor' => trim((string) ($user->EMP_SUPERVISOR ?? '')),
+
+        'approver1' => trim((string) ($user->APP_1 ?? '')),
+        'approver2' => trim((string) ($user->APP_2 ?? '')),
+        'approver3' => trim((string) ($user->APP_3 ?? '')),
     ];
 
     return response()->json([

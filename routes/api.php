@@ -75,6 +75,8 @@ Route::post('/loginEmp', [RegisterController::class, 'loginEmp'])
     ->middleware('throttle:login');
 
 Route::get('/company-name', [AuthController::class, 'getCompanyName']);
+Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
+Route::post('/update-temp-password', [AuthController::class, 'updateTempPassword']);
 
 Route::post('/dashBoard', [DashBoardController::class, 'index']);
 Route::get('/announcements', [DashBoardController::class, 'announcements']);
