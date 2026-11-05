@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 class TimekeepingController extends Controller
 {
@@ -480,12 +481,36 @@ class TimekeepingController extends Controller
         ]);
     }
 
+    // Centralized feature flag. Fail closed if PAYPARM is not configured yet.
+    private function dtrAttachmentEnabled(): bool
+    {
+        return DB::table('PAYPARM')->where('DTR_ATTACHMENT_ENABLED', 1)->exists();
+    }
+
+    public function attachmentSettings(Request $request)
+    {
+        try {
+            return response()->json([
+                'success' => true,
+                'attachmentEnabled' => $this->dtrAttachmentEnabled(),
+            ])->header('Cache-Control', 'no-store, private');
+        } catch (\Throwable $e) {
+            Log::warning('DTR attachment setting unavailable.', ['message' => $e->getMessage()]);
+            return response()->json([
+                'success' => true,
+                'attachmentEnabled' => false,
+            ])->header('Cache-Control', 'no-store, private');
+        }
+    }
+
     public function upsert(Request $request)
     {
+        $savedAttachment = null;
+
         try {
             $data = $this->extractJsonDataPayload($request);
 
-            if (empty($data['empNo']) || empty($data['detail'])) {
+            if (empty($data['empNo']) || empty($data['detail']) || !is_array($data['detail'])) {
                 return response()->json([
                     'success' => false,
                     'status'  => 'error',
@@ -493,7 +518,61 @@ class TimekeepingController extends Controller
                 ], 400);
             }
 
-            $jsonParams = json_encode(['json_data' => $data], JSON_UNESCAPED_SLASHES);
+            // Enforce the database switch on the server, not just in React.
+            if ($request->hasFile('attachment') && !$this->dtrAttachmentEnabled()) {
+                return response()->json([
+                    'success' => false,
+                    'status' => 'error',
+                    'message' => 'DTR attachments are currently disabled.',
+                ], 422);
+            }
+
+            // DTR adjustments currently submit one detail record per request.
+            // Keep the attachment associated with that record in the sproc JSON.
+            if ($request->hasFile('attachment')) {
+                $validator = Validator::make($request->all(), [
+                    'attachment' => 'file|max:10240|mimes:jpg,jpeg,png,webp,pdf,doc,docx,xls,xlsx',
+                ]);
+
+                if ($validator->fails()) {
+                    return response()->json([
+                        'success' => false,
+                        'status'  => 'error',
+                        'message' => 'Invalid attachment. Use a PDF, image, Word, or Excel file up to 10 MB.',
+                        'errors'  => $validator->errors(),
+                    ], 422);
+                }
+
+                if (count($data['detail']) !== 1 || !is_array($data['detail'][0])) {
+                    return response()->json([
+                        'success' => false,
+                        'status'  => 'error',
+                        'message' => 'An attachment requires exactly one DTR adjustment detail.',
+                    ], 422);
+                }
+
+                $file = $request->file('attachment');
+                $safeEmpNo = $this->safeFolderName((string) $data['empNo'], 'NO_EMPLOYEE');
+                $extension = strtolower($file->extension() ?: 'bin');
+                $relativeDir = "dtr_attachments/{$safeEmpNo}";
+                $fileName = (string) Str::uuid().'.'.$extension;
+                $directory = public_path('images/'.$relativeDir);
+
+                if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+                    throw new \RuntimeException('Unable to create DTR attachment directory.');
+                }
+
+                $file->move($directory, $fileName);
+                $savedAttachment = $directory.DIRECTORY_SEPARATOR.$fileName;
+                $attachmentPath = $relativeDir.'/'.$fileName;
+
+                // The stored procedure must persist this field, and return it
+                // in AppHistory / ApprInq / ApprHistory queries for the View UI.
+                $data['detail'][0]['attachment'] = $attachmentPath;
+                $data['detail'][0]['attachment_path'] = $attachmentPath;
+            }
+
+            $jsonParams = json_encode(['json_data' => $data], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
             $this->executeDtrStatement(
                 'upsert',
@@ -507,11 +586,17 @@ class TimekeepingController extends Controller
             );
 
             return response()->json([
-                'success' => true,
-                'status'  => 'success',
-                'message' => 'DTR application submitted successfully.',
+                'success'        => true,
+                'status'         => 'success',
+                'message'        => 'DTR application submitted successfully.',
+                'attachment'     => $data['detail'][0]['attachment'] ?? null,
             ]);
         } catch (\Throwable $e) {
+            // Don't leave a file behind if the stored procedure fails.
+            if ($savedAttachment !== null && is_file($savedAttachment)) {
+                @unlink($savedAttachment);
+            }
+
             Log::error('Error in upsertDTR.', ['message' => $e->getMessage()]);
 
             return response()->json([

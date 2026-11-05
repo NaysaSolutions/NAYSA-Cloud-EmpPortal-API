@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 class OfficialBusinessController extends Controller
 {
@@ -158,53 +159,103 @@ public function getAppHistory(Request $request) {
 
 
 
-public function upsert(Request $request)
-
-// {
-//     try {
-//         $data = $request->json('json_data');
-//         $empNo = $data['empNo'] ?? null;
-//         $details = $data['detail'] ?? [];
-
-//         if (!$empNo || empty($details)) {
-//             return response()->json(['status' => 'error', 'message' => 'Invalid data provided'], 400);
-//         }
-
-//         $jsonParams = json_encode(['json_data' => $data]);
-        
-//         DB::statement("EXEC sproc_PHP_EmpInq_OfficialBusiness @mode = 'upsert', @params = ?", [$jsonParams]);
-
-//         return response()->json(['status' => 'success', 'message' => 'Official Business application submitted successfully']);
-//     } catch (\Exception $e) {
-//         Log::error('Error in upsertOB: ' . $e->getMessage());
-//         return response()->json(['status' => 'error', 'message' => 'An error occurred while processing the request'], 500);
-//     }
-// }
-
+// Keep disabled until explicitly enabled in PAYPARM.
+private function obAttachmentEnabled(): bool
 {
     try {
-        $data = $request->json('json_data');
-        $empNo = $data['empNo'] ?? null;
-        $details = $data['detail'] ?? [];
-
-        if (!$empNo || empty($details)) {
-            return response()->json(['status' => 'error', 'message' => 'Invalid data provided'], 400);
-        }
-
-        $jsonParams = json_encode(['json_data' => $data]);
-        
-        DB::statement("EXEC sproc_PHP_EmpInq_OfficialBusiness @mode = 'upsert', @params = ?", [$jsonParams]);
-
-        return response()->json(['status' => 'success', 'message' => 'Official Business application submitted successfully']);
-    } catch (\Exception $e) {
-        Log::error('Error in upsertOB: ' . $e->getMessage());
-        return response()->json(['status' => 'error', 'message' => 'An error occurred while processing the request'], 500);
+        return DB::table('PAYPARM')->where('OB_ATTACHMENT_ENABLED', 1)->exists();
+    } catch (\Throwable $e) {
+        Log::warning('OB attachment feature switch unavailable.', ['message' => $e->getMessage()]);
+        return false;
     }
 }
 
+public function attachmentSettings(Request $request)
+{
+    return response()->json([
+        'success' => true,
+        'attachmentEnabled' => $this->obAttachmentEnabled(),
+    ])->header('Cache-Control', 'no-store, private');
+}
 
+public function upsert(Request $request)
+{
+    $savedAttachment = null;
+    try {
+        // Accept both the existing JSON payload and new multipart FormData payload.
+        $data = $request->input('json_data');
+        if (is_string($data)) {
+            $data = json_decode($data, true);
+        }
+        if (!is_array($data) || !is_string($data['empNo'] ?? null)
+            || empty($data['empNo']) || empty($data['detail']) || !is_array($data['detail'])) {
+            return response()->json(['status' => 'error', 'message' => 'Invalid Official Business application data.'], 422);
+        }
 
+        $attachmentEnabled = $this->obAttachmentEnabled();
+        if ($request->hasFile('attachment') && !$attachmentEnabled) {
+            return response()->json(['status' => 'error', 'message' => 'Official Business attachments are disabled.'], 422);
+        }
 
+        // The client sends one OB detail per attachment; don't attach a file ambiguously.
+        if ($request->hasFile('attachment')) {
+            $validator = Validator::make($request->all(), [
+                'attachment' => 'required|file|max:10240|mimes:jpg,jpeg,png,webp,pdf,doc,docx,xls,xlsx',
+            ]);
+            if ($validator->fails()) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Invalid attachment. Allowed: PDF, image, Word, Excel (maximum 10 MB).',
+                    'errors' => $validator->errors(),
+                ], 422);
+            }
+            if (count($data['detail']) !== 1 || !is_array($data['detail'][0])) {
+                return response()->json(['status' => 'error', 'message' => 'An attachment must belong to exactly one OB request.'], 422);
+            }
+
+            $empNo = (string) $data['empNo'];
+            $safeEmpNo = preg_replace('/[^A-Za-z0-9_-]/', '_', $empNo);
+            $file = $request->file('attachment');
+            $extension = strtolower($file->extension() ?: 'bin');
+            $relativeDir = 'ob_attachments/'.$safeEmpNo;
+            $directory = public_path('images/'.$relativeDir);
+            if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+                throw new \RuntimeException('Unable to create Official Business attachment directory.');
+            }
+            $name = (string) Str::uuid().'.'.$extension;
+            $file->move($directory, $name);
+            $savedAttachment = $directory.DIRECTORY_SEPARATOR.$name;
+            $path = $relativeDir.'/'.$name;
+            $data['detail'][0]['attachment_path'] = $path;
+            $data['detail'][0]['attachment'] = $path;
+        }
+
+        // Remove client supplied paths: the server is authoritative about attachment files.
+        if (!$request->hasFile('attachment')) {
+            foreach ($data['detail'] as &$detail) {
+                if (is_array($detail)) {
+                    unset($detail['attachment'], $detail['attachment_path']);
+                }
+            }
+            unset($detail);
+        }
+
+        $jsonParams = json_encode(['json_data' => $data], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        DB::statement("EXEC sproc_PHP_EmpInq_OfficialBusiness @mode = 'upsert', @params = ?", [$jsonParams]);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Official Business application submitted successfully',
+            'attachment' => $data['detail'][0]['attachment_path'] ?? null,
+        ]);
+    } catch (\Throwable $e) {
+        if ($savedAttachment !== null && is_file($savedAttachment)) {
+            @unlink($savedAttachment);
+        }
+        Log::error('Error in upsertOB: '.$e->getMessage());
+        return response()->json(['status' => 'error', 'message' => 'Failed to submit Official Business application.'], 500);
+    }
+}
 
 public function approval(Request $request)
 // {
