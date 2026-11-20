@@ -101,8 +101,6 @@ Route::post('/getLVInquiry', [LeaveController::class, 'getInquiry']);
 Route::post('/getLVInquiryApprover', [LeaveController::class, 'getInquiryApprover']);
 
 
-
-
 Route::post('/getOTApprInq', [OvertimeController::class, 'getApprInq']);
 Route::post('/getOTApprHistory', [OvertimeController::class, 'getApprHistory']);
 Route::post('/getOTAppInq', [OvertimeController::class, 'getAppInq']);
@@ -110,7 +108,8 @@ Route::post('/getOTAppHistory', [OvertimeController::class, 'getAppHistory']);
 Route::post('/OTupsert', [OvertimeController::class, 'upsert']);
 Route::post('/approvalOT', [OvertimeController::class, 'approval']);
 Route::post('/cancelOT', [OvertimeController::class, 'cancel']);
-
+Route::post('/getOTInquiry', [OvertimeController::class, 'getInquiry']);
+Route::post('/getOTInquiryApprover', [OvertimeController::class, 'getInquiryApprover']);
 
 
 Route::post('/getOBApprInq', [OfficialBusinessController::class, 'getApprInq']);
@@ -121,6 +120,8 @@ Route::get('/ob/attachment-settings', [OfficialBusinessController::class, 'attac
 Route::post('/upsertOB', [OfficialBusinessController::class, 'upsert']);
 Route::post('/approvalOB', [OfficialBusinessController::class, 'approval']);
 Route::post('/cancelOB', [OfficialBusinessController::class, 'cancel']);
+Route::post('/getOBInquiry', [OfficialBusinessController::class, 'getInquiry']);
+Route::post('/getOBInquiryApprover', [OfficialBusinessController::class, 'getInquiryApprover']);
 
 
 // routes/api.php

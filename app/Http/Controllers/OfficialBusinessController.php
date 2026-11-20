@@ -378,4 +378,41 @@ public function cancel(Request $request)
     }
 }
 
+    // Monitoring inquiry: consistent with LeaveMonitoring.
+    public function getInquiry(Request $request)
+    {
+        return $this->monitoringInquiry($request, 'Inquiry');
+    }
+
+    public function getInquiryApprover(Request $request)
+    {
+        return $this->monitoringInquiry($request, 'Inquiry_Approver');
+    }
+
+    private function monitoringInquiry(Request $request, string $mode)
+    {
+        $validated = $request->validate([
+            'EMP_NO' => 'required|string',
+            'START_DATE' => 'required|date_format:Y-m-d',
+            'END_DATE' => 'required|date_format:Y-m-d|after_or_equal:START_DATE',
+            'STAT' => 'nullable|string',
+        ]);
+
+        try {
+            $result = DB::select(
+                'EXEC sproc_PHP_EmpInq_OfficialBusiness @mode = ?, @stat = ?, @emp = ?, @startdate = ?, @enddate = ?',
+                [$mode, $validated['STAT'] ?? null, $validated['EMP_NO'],
+                 $validated['START_DATE'], $validated['END_DATE']]
+            );
+            $json = $result[0]->result ?? '[]';
+            $records = is_string($json) ? json_decode($json, true, 512, JSON_THROW_ON_ERROR) : $json;
+            return response()->json(['success' => true, 'data' => is_array($records) ? $records : []]);
+        } catch (\Throwable $e) {
+            Log::error('OfficialBusiness monitoring inquiry failed', [
+                'mode' => $mode, 'employee_no' => $validated['EMP_NO'], 'error' => $e->getMessage()
+            ]);
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
 };

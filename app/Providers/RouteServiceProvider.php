@@ -56,7 +56,7 @@ class RouteServiceProvider extends ServiceProvider
                 )
             );
 
-            return Limit::perMinute(20)->by(
+            return Limit::perMinute(50)->by(
                 'login|' . $empno . '|' . $request->ip()
             );
         });
