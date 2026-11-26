@@ -145,82 +145,91 @@ class AuthController extends Controller
 
     public function forgotPassword(Request $request)
     {
-        $request->validate([
-            'email' => 'required|email',
+        $validated = $request->validate([
+            'empNo' => 'required|string|max:50',
         ]);
 
-        $email = trim($request->email);
+        $empNo = trim($validated['empNo']);
+        $user = User::where('EMPNO', $empNo)->first();
 
-        $user = User::where('email_add', $email)->first();
+        // Do not reveal whether an employee number exists or has an email.
+        $genericResponse = [
+            'status' => 'success',
+            'message' => 'If this employee has a registered recovery email, a temporary password will be sent.',
+        ];
 
         if (!$user) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'User with this email does not exist.',
-            ], 404);
+            return response()->json($genericResponse);
         }
 
-        // Generate temporary password
+        $email = trim((string) ($user->EMAIL_ADD ?? $user->email_add ?? ''));
+        if (!$email || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            Log::warning('Password recovery: no valid registered email', ['empno' => $empNo]);
+            return response()->json($genericResponse);
+        }
+
         $temporaryPassword = strtoupper(Str::random(8));
+        $previousHash = $user->ASKAPP_PW;
 
-        // Save temporary password as the user's current portal password
-        $user->ASKAPP_PW = Hash::make($temporaryPassword);
-        $user->save();
+        // Existing temporary-password workflow (not an expiring token).
+        // Retain previous password when the email transport fails.
+        try {
+            $user->ASKAPP_PW = Hash::make($temporaryPassword);
+            $user->save();
 
-        // Send temporary password
-        Mail::raw(
-            "Good day,\n\n" .
-                "Your temporary password for the NAYSA Employee Portal is:\n\n" .
-                $temporaryPassword . "\n\n" .
-                "Please use this temporary password to reset your password.\n\n" .
-                "For your security, please change your password immediately after logging in.\n\n" .
-                "Thank you,\n" .
-                "NAYSA Online Notification",
-            function ($message) use ($email) {
-                $message->to($email)
-                    ->subject('NAYSA Employee Portal - Temporary Password');
+            Mail::raw(
+                "Good day,\n\n" .
+                "A temporary password for your NAYSA Employee Portal account was requested.\n\n" .
+                "Employee No.: {$empNo}\n" .
+                "Temporary Password: {$temporaryPassword}\n\n" .
+                "Open the Reset Password page and create a new permanent password.\n" .
+                "If you did not request this, please contact your administrator immediately.\n\n" .
+                "Thank you,\nNAYSA Online Notification",
+                function ($message) use ($email) {
+                    $message->to($email)
+                        ->subject('NAYSA Employee Portal - Temporary Password');
+                }
+            );
+        } catch (\Throwable $e) {
+            // Best-effort rollback; for robust recovery use a separate token table.
+            try {
+                $user->ASKAPP_PW = $previousHash;
+                $user->save();
+            } catch (\Throwable $rollbackError) {
+                Log::error('Password recovery: unable to restore previous hash', [
+                    'empno' => $empNo,
+                    'error' => $rollbackError->getMessage(),
+                ]);
             }
-        );
+            Log::error('Password recovery email failure', [
+                'empno' => $empNo,
+                'error' => $e->getMessage(),
+            ]);
+            return response()->json(['status' => 'error', 'message' => 'Unable to process password recovery at this time. Please contact support.'], 500);
+        }
 
-        return response()->json([
-            'status' => 'success',
-            'message' => 'Temporary password has been sent to your email.',
-        ]);
+        return response()->json($genericResponse);
     }
 
     public function updateTempPassword(Request $request)
     {
-        $request->validate([
-            'email' => 'required|email',
+        $validated = $request->validate([
+            'empNo' => 'required|string|max:50',
             'temp_password' => 'required|string',
-            'new_password' => 'required|string|min:8',
-            'new_password_confirmation' => 'required|string|min:8',
+            'new_password' => 'required|string|min:8|confirmed',
         ]);
 
-        if ($request->new_password !== $request->new_password_confirmation) {
+        $user = User::where('EMPNO', trim($validated['empNo']))->first();
+        $hash = $user ? trim((string) $user->ASKAPP_PW) : '';
+
+        if (!$user || !$hash || !Hash::check($validated['temp_password'], $hash)) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'New passwords do not match.',
+                'message' => 'Invalid employee number or temporary password.',
             ], 422);
         }
 
-        $user = User::where('email_add', $request->email)->first();
-
-        if (!$user) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'User not found.',
-            ], 404);
-        }
-
-        if (!Hash::check($request->temp_password, $user->ASKAPP_PW)) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Invalid temporary password.',
-            ], 401);
-        }
-
-        $user->ASKAPP_PW = Hash::make($request->new_password);
+        $user->ASKAPP_PW = Hash::make($validated['new_password']);
         $user->save();
 
         return response()->json([
